@@ -201,9 +201,14 @@ public final class MultiProducerSequencer extends AbstractSequencer
     @Override
     public void publish(final long lo, final long hi)
     {
+        // Optimization: Use a single release fence for the batch instead of one per element.
+        // The fence must happen before the stores to availableBuffer to ensure that
+        // the data writes in the RingBuffer are visible to any reader that sees
+        // the availability flag.
+        VarHandle.releaseFence();
         for (long l = lo; l <= hi; l++)
         {
-            setAvailable(l);
+            setAvailablePlain(l);
         }
         waitStrategy.signalAllWhenBlocking();
     }
@@ -232,6 +237,11 @@ public final class MultiProducerSequencer extends AbstractSequencer
         setAvailableBufferValue(calculateIndex(sequence), calculateAvailabilityFlag(sequence));
     }
 
+    private void setAvailablePlain(final long sequence)
+    {
+        availableBuffer[calculateIndex(sequence)] = calculateAvailabilityFlag(sequence);
+    }
+
     private void setAvailableBufferValue(final int index, final int flag)
     {
         AVAILABLE_ARRAY.setRelease(availableBuffer, index, flag);
@@ -251,15 +261,28 @@ public final class MultiProducerSequencer extends AbstractSequencer
     @Override
     public long getHighestPublishedSequence(final long lowerBound, final long availableSequence)
     {
+        // Optimization: Use plain reads in the loop and a single acquire fence at the end.
+        // This avoids the overhead of a full load-acquire on every iteration.
+        // The acquire fence ensures that any subsequent loads (e.g. from the RingBuffer)
+        // do not happen before the availability flags were checked.
         for (long sequence = lowerBound; sequence <= availableSequence; sequence++)
         {
-            if (!isAvailable(sequence))
+            if (!isAvailablePlain(sequence))
             {
+                VarHandle.acquireFence();
                 return sequence - 1;
             }
         }
 
+        VarHandle.acquireFence();
         return availableSequence;
+    }
+
+    private boolean isAvailablePlain(final long sequence)
+    {
+        int index = calculateIndex(sequence);
+        int flag = calculateAvailabilityFlag(sequence);
+        return availableBuffer[index] == flag;
     }
 
     private int calculateAvailabilityFlag(final long sequence)
