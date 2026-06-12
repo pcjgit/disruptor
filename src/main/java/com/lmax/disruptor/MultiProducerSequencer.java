@@ -201,9 +201,10 @@ public final class MultiProducerSequencer extends AbstractSequencer
     @Override
     public void publish(final long lo, final long hi)
     {
+        VarHandle.releaseFence();
         for (long l = lo; l <= hi; l++)
         {
-            setAvailable(l);
+            setAvailablePlain(l);
         }
         waitStrategy.signalAllWhenBlocking();
     }
@@ -232,6 +233,11 @@ public final class MultiProducerSequencer extends AbstractSequencer
         setAvailableBufferValue(calculateIndex(sequence), calculateAvailabilityFlag(sequence));
     }
 
+    private void setAvailablePlain(final long sequence)
+    {
+        AVAILABLE_ARRAY.set(availableBuffer, calculateIndex(sequence), calculateAvailabilityFlag(sequence));
+    }
+
     private void setAvailableBufferValue(final int index, final int flag)
     {
         AVAILABLE_ARRAY.setRelease(availableBuffer, index, flag);
@@ -248,17 +254,29 @@ public final class MultiProducerSequencer extends AbstractSequencer
         return (int) AVAILABLE_ARRAY.getAcquire(availableBuffer, index) == flag;
     }
 
+    private boolean isAvailablePlain(final long sequence)
+    {
+        int index = calculateIndex(sequence);
+        int flag = calculateAvailabilityFlag(sequence);
+        return (int) AVAILABLE_ARRAY.get(availableBuffer, index) == flag;
+    }
+
     @Override
     public long getHighestPublishedSequence(final long lowerBound, final long availableSequence)
     {
         for (long sequence = lowerBound; sequence <= availableSequence; sequence++)
         {
-            if (!isAvailable(sequence))
+            if (!isAvailablePlain(sequence))
             {
-                return sequence - 1;
+                VarHandle.acquireFence();
+                if (!isAvailablePlain(sequence))
+                {
+                    return sequence - 1;
+                }
             }
         }
 
+        VarHandle.acquireFence();
         return availableSequence;
     }
 
