@@ -191,6 +191,9 @@ public final class MultiProducerSequencer extends AbstractSequencer
     @Override
     public void publish(final long sequence)
     {
+        // Use a release fence once to ensure all previous writes (like event data)
+        // are visible before the availability flag is updated with a plain store.
+        VarHandle.releaseFence();
         setAvailable(sequence);
         waitStrategy.signalAllWhenBlocking();
     }
@@ -201,6 +204,10 @@ public final class MultiProducerSequencer extends AbstractSequencer
     @Override
     public void publish(final long lo, final long hi)
     {
+        // For batch publication, a single release fence is sufficient to ensure visibility
+        // of all event data before any of the availability flags are updated.
+        // This avoids the overhead of multiple setRelease barriers in the loop.
+        VarHandle.releaseFence();
         for (long l = lo; l <= hi; l++)
         {
             setAvailable(l);
@@ -234,7 +241,7 @@ public final class MultiProducerSequencer extends AbstractSequencer
 
     private void setAvailableBufferValue(final int index, final int flag)
     {
-        AVAILABLE_ARRAY.setRelease(availableBuffer, index, flag);
+        AVAILABLE_ARRAY.set(availableBuffer, index, flag);
     }
 
     /**
@@ -245,7 +252,11 @@ public final class MultiProducerSequencer extends AbstractSequencer
     {
         int index = calculateIndex(sequence);
         int flag = calculateAvailabilityFlag(sequence);
-        return (int) AVAILABLE_ARRAY.getAcquire(availableBuffer, index) == flag;
+        int value = (int) AVAILABLE_ARRAY.get(availableBuffer, index);
+        // An acquire fence after the plain load ensures that subsequent reads
+        // (like event data) see the values published by the producer.
+        VarHandle.acquireFence();
+        return value == flag;
     }
 
     @Override
@@ -253,12 +264,19 @@ public final class MultiProducerSequencer extends AbstractSequencer
     {
         for (long sequence = lowerBound; sequence <= availableSequence; sequence++)
         {
-            if (!isAvailable(sequence))
+            int index = calculateIndex(sequence);
+            int flag = calculateAvailabilityFlag(sequence);
+            // Use plain loads in the loop to reduce barrier overhead.
+            if ((int) AVAILABLE_ARRAY.get(availableBuffer, index) != flag)
             {
+                // Acquire fence once when an unavailable sequence is found.
+                VarHandle.acquireFence();
                 return sequence - 1;
             }
         }
 
+        // Acquire fence once if all sequences in the range are available.
+        VarHandle.acquireFence();
         return availableSequence;
     }
 
