@@ -1,0 +1,3 @@
+## 2025-05-15 - Batch Optimization in MultiProducerSequencer
+**Learning:** In high-throughput batch operations within `MultiProducerSequencer`, replacing per-element memory barriers (`setRelease`/`getAcquire`) with plain loads/stores in a loop combined with a single manual fence (`VarHandle.releaseFence()` or `VarHandle.acquireFence()`) significantly improves performance.
+**Action:** Use `releaseFence()` before a loop of plain stores to publish batches, and `acquireFence()` after a loop of plain loads to read batches. This pattern reduces barrier overhead while maintaining correct memory visibility for the Disruptor.
