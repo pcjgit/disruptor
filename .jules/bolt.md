@@ -1,0 +1,3 @@
+## 2026-06-27 - Batch memory fence optimization in MultiProducerSequencer
+**Learning:** In high-throughput batch operations, replacing per-element memory barriers (like `setRelease` and `getAcquire`) with a single manual fence (`VarHandle.releaseFence` or `VarHandle.acquireFence`) and plain loads/stores in a loop provides a measurable performance boost by reducing barrier overhead.
+**Action:** When optimizing batch publishers or consumers, look for opportunities to consolidate memory barriers using manual fences. Ensure that `acquireFence` is called before every return path to maintain visibility guarantees.
