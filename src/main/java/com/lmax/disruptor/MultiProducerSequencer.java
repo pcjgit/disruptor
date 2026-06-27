@@ -201,9 +201,12 @@ public final class MultiProducerSequencer extends AbstractSequencer
     @Override
     public void publish(final long lo, final long hi)
     {
+        // Optimization: use a single release fence before a batch of plain stores
+        // to reduce the overhead of multiple setRelease calls.
+        VarHandle.releaseFence();
         for (long l = lo; l <= hi; l++)
         {
-            setAvailable(l);
+            AVAILABLE_ARRAY.set(availableBuffer, calculateIndex(l), calculateAvailabilityFlag(l));
         }
         waitStrategy.signalAllWhenBlocking();
     }
@@ -253,12 +256,18 @@ public final class MultiProducerSequencer extends AbstractSequencer
     {
         for (long sequence = lowerBound; sequence <= availableSequence; sequence++)
         {
-            if (!isAvailable(sequence))
+            int index = calculateIndex(sequence);
+            int flag = calculateAvailabilityFlag(sequence);
+
+            // Optimization: use plain loads in the loop and a single acquire fence before returning.
+            if ((int) AVAILABLE_ARRAY.get(availableBuffer, index) != flag)
             {
+                VarHandle.acquireFence();
                 return sequence - 1;
             }
         }
 
+        VarHandle.acquireFence();
         return availableSequence;
     }
 
