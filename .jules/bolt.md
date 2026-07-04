@@ -1,0 +1,3 @@
+## 2025-05-15 - Batch Optimization with Manual Fences
+**Learning:** In high-throughput batch operations, replacing per-element memory barriers (setRelease/getAcquire) with plain loads/stores inside a loop combined with a single manual fence (VarHandle.releaseFence or acquireFence) significantly improves performance by allowing JIT optimizations like loop unrolling and reducing instruction overhead on weakly-ordered architectures.
+**Action:** Identify loops performing atomic operations on array elements and consider batching the memory barriers using manual fences. Ensure that fences are placed correctly to maintain visibility guarantees (e.g., acquireFence before every return in getHighestPublishedSequence).
