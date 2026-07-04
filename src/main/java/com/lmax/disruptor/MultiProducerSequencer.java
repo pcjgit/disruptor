@@ -201,9 +201,12 @@ public final class MultiProducerSequencer extends AbstractSequencer
     @Override
     public void publish(final long lo, final long hi)
     {
+        // For batch publication, we can reduce the number of memory barriers by using a single release fence
+        // instead of a setRelease on every element.
+        VarHandle.releaseFence();
         for (long l = lo; l <= hi; l++)
         {
-            setAvailable(l);
+            setAvailablePlain(l);
         }
         waitStrategy.signalAllWhenBlocking();
     }
@@ -237,6 +240,11 @@ public final class MultiProducerSequencer extends AbstractSequencer
         AVAILABLE_ARRAY.setRelease(availableBuffer, index, flag);
     }
 
+    private void setAvailablePlain(final long sequence)
+    {
+        AVAILABLE_ARRAY.set(availableBuffer, calculateIndex(sequence), calculateAvailabilityFlag(sequence));
+    }
+
     /**
      * @see Sequencer#isAvailable(long)
      */
@@ -248,17 +256,28 @@ public final class MultiProducerSequencer extends AbstractSequencer
         return (int) AVAILABLE_ARRAY.getAcquire(availableBuffer, index) == flag;
     }
 
+    private boolean isAvailablePlain(final long sequence)
+    {
+        int index = calculateIndex(sequence);
+        int flag = calculateAvailabilityFlag(sequence);
+        return (int) AVAILABLE_ARRAY.get(availableBuffer, index) == flag;
+    }
+
     @Override
     public long getHighestPublishedSequence(final long lowerBound, final long availableSequence)
     {
         for (long sequence = lowerBound; sequence <= availableSequence; sequence++)
         {
-            if (!isAvailable(sequence))
+            if (!isAvailablePlain(sequence))
             {
+                // We use a manual acquire fence to ensure that all subsequent reads see the data associated
+                // with the published sequence. This is more efficient than getAcquire on every iteration.
+                VarHandle.acquireFence();
                 return sequence - 1;
             }
         }
 
+        VarHandle.acquireFence();
         return availableSequence;
     }
 
