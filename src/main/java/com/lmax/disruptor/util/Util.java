@@ -61,10 +61,23 @@ public final class Util
     public static long getMinimumSequence(final Sequence[] sequences, final long minimum)
     {
         long minimumSequence = minimum;
-        for (int i = 0, n = sequences.length; i < n; i++)
+        int n = sequences.length;
+
+        // Fast-path for single gating sequence (most common scenario in 1P1C or unicast topologies)
+        if (n == 1)
+        {
+            long value = sequences[0].get();
+            return value < minimumSequence ? value : minimumSequence;
+        }
+
+        // Direct ternary comparison avoids Math.min overhead in critical sequencing loop
+        for (int i = 0; i < n; i++)
         {
             long value = sequences[i].get();
-            minimumSequence = Math.min(minimumSequence, value);
+            if (value < minimumSequence)
+            {
+                minimumSequence = value;
+            }
         }
 
         return minimumSequence;
