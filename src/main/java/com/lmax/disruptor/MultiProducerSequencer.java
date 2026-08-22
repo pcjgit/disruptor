@@ -201,9 +201,13 @@ public final class MultiProducerSequencer extends AbstractSequencer
     @Override
     public void publish(final long lo, final long hi)
     {
+        // Issue a single release fence before updating the available buffer for the batch.
+        // This ensures all event writes prior to publish are visible before any slot is marked available,
+        // while avoiding per-element memory fence overhead in the batch loop.
+        VarHandle.releaseFence();
         for (long l = lo; l <= hi; l++)
         {
-            setAvailable(l);
+            AVAILABLE_ARRAY.set(availableBuffer, calculateIndex(l), calculateAvailabilityFlag(l));
         }
         waitStrategy.signalAllWhenBlocking();
     }
@@ -251,14 +255,20 @@ public final class MultiProducerSequencer extends AbstractSequencer
     @Override
     public long getHighestPublishedSequence(final long lowerBound, final long availableSequence)
     {
+        // Use plain loads in the loop and issue a single acquire fence before returning
+        // to avoid per-element acquire fence overhead while maintaining visibility guarantees.
         for (long sequence = lowerBound; sequence <= availableSequence; sequence++)
         {
-            if (!isAvailable(sequence))
+            int index = calculateIndex(sequence);
+            int flag = calculateAvailabilityFlag(sequence);
+            if ((int) AVAILABLE_ARRAY.get(availableBuffer, index) != flag)
             {
+                VarHandle.acquireFence();
                 return sequence - 1;
             }
         }
 
+        VarHandle.acquireFence();
         return availableSequence;
     }
 
